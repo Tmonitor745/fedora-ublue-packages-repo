@@ -1,0 +1,62 @@
+name: Sync Universal Blue Akmods to DNF Repo
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      FEDORA_VER: "45"
+      IMAGES: |
+        ghcr.io/ublue-os/akmods:main-45
+        ghcr.io/ublue-os/akmods-nvidia-open:main-45
+
+    steps:
+      - name: Install dependencies (podman and createrepo_c)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman createrepo-c
+
+      - name: Extract RPMs from uBlue OCI images
+        run: |
+          mkdir -p repo-public/packages
+          for img in $IMAGES; do
+            echo "Pulling $img..."
+            podman pull "$img"
+            cid=$(podman create "$img")
+            mkdir -p tmp-extract
+            podman cp "$cid":/rpms/. tmp-extract/
+            podman rm "$cid"
+
+            # Copy kernel and kmod RPMs into the flat repo folder
+            find tmp-extract -name "*.rpm" -exec cp -n {} repo-public/packages/ \;
+            rm -rf tmp-extract
+          done
+
+      - name: Generate DNF repository metadata
+        run: |
+          createrepo_c repo-public/
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: 'repo-public'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
